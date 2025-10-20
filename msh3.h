@@ -13,6 +13,7 @@
 #include <stddef.h>
 
 #ifdef _WIN32
+#ifndef _KERNEL_MODE
 #include <winsock2.h>
 #include <ws2def.h>
 #include <ws2ipdef.h>
@@ -40,6 +41,14 @@ typedef struct MSH3_SQE {
     BOOLEAN IsQueued; // Debug flag to catch double queueing.
 #endif
 } MSH3_SQE;
+#else
+#define MSH3_CALL NTAPI
+#define MSH3_STATUS NTSTATUS
+#define MSH3_STATUS_SUCCESS         STATUS_SUCCESS
+#define MSH3_STATUS_PENDING         STATUS_PENDING
+#define MSH3_STATUS_INVALID_STATE   STATUS_INVALID_DEVICE_STATE
+#define MSH3_FAILED(X) (!NT_SUCCESS(X))
+#endif
 #else
 #include <netinet/ip.h>
 #include <sys/socket.h>
@@ -177,12 +186,14 @@ typedef enum MSH3_REQUEST_SHUTDOWN_FLAGS {
 
 DEFINE_ENUM_FLAG_OPERATORS(MSH3_REQUEST_SHUTDOWN_FLAGS)
 
+#ifndef _KERNEL_MODE
 typedef struct MSH3_EXECUTION_CONFIG {
     uint32_t IdealProcessor;
     MSH3_EVENTQ* EventQ;
 } MSH3_EXECUTION_CONFIG;
 
 typedef struct MSH3_EXECUTION MSH3_EXECUTION;
+#endif
 
 typedef struct MSH3_SETTINGS {
     union {
@@ -293,6 +304,7 @@ MsH3ApiOpen(
     );
 
 #ifdef MSH3_API_ENABLE_PREVIEW_FEATURES
+#ifndef _KERNEL_MODE
 MSH3_API*
 MSH3_CALL
 MsH3ApiOpenWithExecution(
@@ -306,6 +318,7 @@ MSH3_CALL
 MsH3ApiPoll(
     MSH3_EXECUTION* Execution
     );
+#endif
 #endif
 
 void
@@ -452,6 +465,7 @@ typedef enum MSH3_REQUEST_EVENT_TYPE {
     MSH3_REQUEST_EVENT_SEND_COMPLETE                     = 6,
     MSH3_REQUEST_EVENT_SEND_SHUTDOWN_COMPLETE            = 7,
     MSH3_REQUEST_EVENT_PEER_RECEIVE_ABORTED              = 8,
+    MSH3_REQUEST_EVENT_START_COMPLETE                    = 9,
     // Future events may be added. Existing code should
     // return NOT_SUPPORTED for any unknown event.
 } MSH3_REQUEST_EVENT_TYPE;

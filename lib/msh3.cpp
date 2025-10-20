@@ -13,7 +13,9 @@
 const MsQuicApi* MsQuic;
 QUIC_EXECUTION** MsQuicExecutions;
 uint32_t MsQuicExecutionCount;
+#ifndef _KERNEL_MODE
 static std::atomic_int MsH3pRefCount{0};
+#endif
 
 #if MSH3_DEBUG_IO
 void DebugIoBuffer(
@@ -59,18 +61,27 @@ MsH3ApiOpen(
     void
     )
 {
+#ifndef _KERNEL_MODE
     if (MsH3pRefCount.fetch_add(1) == 0) {
+#else
+    {
+#endif
         MsQuic = new(std::nothrow) MsQuicApi();
         if (!MsQuic || QUIC_FAILED(MsQuic->GetInitStatus())) {
+#ifndef _KERNEL_MODE
             printf("MsQuicApi failed\n");
+#endif
             delete MsQuic;
             MsQuic = nullptr;
             return nullptr;
         }
+
     }
     auto Reg = new(std::nothrow) MsQuicRegistration("h3", QUIC_EXECUTION_PROFILE_LOW_LATENCY, true);
     if (!Reg || QUIC_FAILED(Reg->GetInitStatus())) {
+#ifndef _KERNEL_MODE
         printf("MsQuicRegistration failed\n");
+#endif
         delete Reg;
         delete MsQuic;
         MsQuic = nullptr;
@@ -79,6 +90,7 @@ MsH3ApiOpen(
     return (MSH3_API*)Reg;
 }
 
+#ifndef _KERNEL_MODE
 extern "C"
 MSH3_API*
 MSH3_CALL
@@ -140,6 +152,7 @@ MsH3ApiPoll(
 {
     return MsQuic->ExecutionPoll((QUIC_EXECUTION*)Execution);
 }
+#endif
 
 extern "C"
 void
@@ -151,7 +164,11 @@ MsH3ApiClose(
     auto Reg = (MsQuicRegistration*)Handle;
     Reg->Shutdown(QUIC_CONNECTION_SHUTDOWN_FLAG_SILENT, 0);
     delete Reg;
+#ifndef _KERNEL_MODE
     if (MsH3pRefCount.fetch_sub(1) == 1) {
+#else
+    {
+#endif
         delete MsQuic;
         MsQuic = nullptr;
         MsQuicExecutions = nullptr;
@@ -488,7 +505,9 @@ MsH3pConfiguration::MsH3pConfiguration(
 
 MsH3pConfiguration::~MsH3pConfiguration()
 {
+#ifndef _KERNEL_MODE
     if (SelfSign) CxPlatFreeSelfSignedCert(SelfSign);
+#endif
 }
 
 QUIC_CREDENTIAL_FLAGS ToQuicCredFlags(MSH3_CREDENTIAL_FLAGS Flags) {
@@ -506,6 +525,7 @@ QUIC_CREDENTIAL_FLAGS ToQuicCredFlags(MSH3_CREDENTIAL_FLAGS Flags) {
 }
 
 QUIC_CREDENTIAL_CONFIG ToQuicConfig(const MSH3_CREDENTIAL_CONFIG* Config) {
+#ifndef _KERNEL_MODE
     QUIC_CREDENTIAL_CONFIG QuicConfig {
         .Type = (QUIC_CREDENTIAL_TYPE)Config->Type,
         .Flags = ToQuicCredFlags(Config->Flags),
@@ -515,6 +535,16 @@ QUIC_CREDENTIAL_CONFIG ToQuicConfig(const MSH3_CREDENTIAL_CONFIG* Config) {
         .AsyncHandler = nullptr,
         .AllowedCipherSuites = QUIC_ALLOWED_CIPHER_SUITE_NONE
     };
+#else
+    QUIC_CREDENTIAL_CONFIG QuicConfig;
+    QuicConfig.Type = (QUIC_CREDENTIAL_TYPE)Config->Type;
+    QuicConfig.Flags = ToQuicCredFlags(Config->Flags);
+    QuicConfig.CertificateHash = (QUIC_CERTIFICATE_HASH*)Config->CertificateHash;
+    QuicConfig.Principal = nullptr;
+    QuicConfig.Reserved = nullptr;
+    QuicConfig.AsyncHandler = nullptr;
+    QuicConfig.AllowedCipherSuites = QUIC_ALLOWED_CIPHER_SUITE_NONE;
+#endif
     return QuicConfig;
 }
 
@@ -523,11 +553,13 @@ MsH3pConfiguration::LoadH3Credential(
     const MSH3_CREDENTIAL_CONFIG* CredentialConfig
     )
 {
+#ifndef _KERNEL_MODE
     if (CredentialConfig->Type == MSH3_CREDENTIAL_TYPE_SELF_SIGNED_CERTIFICATE) {
         SelfSign = CxPlatGetSelfSignedCert(CXPLAT_SELF_SIGN_CERT_USER, FALSE, NULL);
         if (!SelfSign) return QUIC_STATUS_OUT_OF_MEMORY;
         return LoadCredential(SelfSign);
     }
+#endif
     auto QuicCredentialConfig = ToQuicConfig(CredentialConfig);
     return LoadCredential(&QuicCredentialConfig);
 }
@@ -593,7 +625,9 @@ MsH3pConnection::InitializeConfig(
 {
     DynamicQPackEnabled = Configuration.DynamicQPackEnabled;
     LocalControl = new(std::nothrow) MsH3pUniDirStream(*this, Configuration);
-    if (QUIC_FAILED(LocalControl->GetInitStatus())) return LocalControl->GetInitStatus();
+    if (LocalControl == NULL || QUIC_FAILED(LocalControl->GetInitStatus())) {
+        return LocalControl->GetInitStatus();
+    }
     return QUIC_STATUS_SUCCESS;
 }
 
@@ -650,7 +684,9 @@ MsH3pConnection::MsQuicCallback(
         Callbacks((MSH3_CONNECTION*)this, Context, &h3Event);
         break;
     case QUIC_CONNECTION_EVENT_SHUTDOWN_COMPLETE:
+#ifndef _KERNEL_MODE
         SetShutdownComplete();
+#endif
         h3Event.Type = MSH3_CONNECTION_EVENT_SHUTDOWN_COMPLETE;
         Callbacks((MSH3_CONNECTION*)this, Context, &h3Event);
         break;
@@ -685,7 +721,9 @@ MsH3pConnection::ReceiveSettingsFrame(
         QUIC_VAR_INT SettingType, SettingValue;
         if (!MsH3pVarIntDecode(BufferLength, Buffer, &Offset, &SettingType) ||
             !MsH3pVarIntDecode(BufferLength, Buffer, &Offset, &SettingValue)) {
+#ifndef _KERNEL_MODE
             printf("Not enough settings.\n");
+#endif
             return false;
         }
 
@@ -724,7 +762,9 @@ MsH3pConnection::ReceiveSettingsFrame(
 
     // Initialize the encoder
     if (lsqpack_enc_init(&Encoder, MSH3_QPACK_LOG_CONTEXT, dynamicTableSize, dynamicTableSize, (unsigned)blockedStreams, LSQPACK_ENC_OPT_STAGE_2, tsu_buf, &tsu_buf_sz) != 0) {
+#ifndef _KERNEL_MODE
         printf("lsqpack_enc_init failed\n");
+#endif
         return false;
     }
 
@@ -810,12 +850,16 @@ MsH3pUniDirStream::ControlReceive(
         QUIC_VAR_INT FrameType, FrameLength;
         if (!MsH3pVarIntDecode(RecvBuffer->Length, RecvBuffer->Buffer, &Offset, &FrameType) ||
             !MsH3pVarIntDecode(RecvBuffer->Length, RecvBuffer->Buffer, &Offset, &FrameLength)) {
+#ifndef _KERNEL_MODE
             printf("Not enough control data yet for frame headers.\n");
+#endif
             return; // TODO - Implement local buffering
         }
 
         if (FrameType != H3FrameData && Offset + (uint32_t)FrameLength > RecvBuffer->Length) {
+#ifndef _KERNEL_MODE
             printf("Not enough control data yet for frame payload.\n");
+#endif
             return; // TODO - Implement local buffering
         }
 
@@ -842,7 +886,9 @@ MsH3pUniDirStream::EncodeHeaders(
     }
 
     if (lsqpack_enc_start_header(&H3.Encoder, StreamId, 0) != 0) {
+#ifndef _KERNEL_MODE
         printf("lsqpack_enc_start_header failed\n");
+#endif
         return false;
     }
 
@@ -850,7 +896,9 @@ MsH3pUniDirStream::EncodeHeaders(
     for (size_t i = 0; i < HeadersCount; ++i) {
         H3HeadingPair Header;
         if (!Header.Set(Headers+i)) {
+#ifndef _KERNEL_MODE
             printf("Header.Set failed\n");
+#endif
             return false;
         }
         size_t enc_size = sizeof(RawBuffer) - enc_off, hea_size = sizeof(Request->HeadersBuffer) - hea_off;
@@ -859,7 +907,9 @@ MsH3pUniDirStream::EncodeHeaders(
         // This allows the encoder to decide whether to index the header
         auto result = lsqpack_enc_encode(&H3.Encoder, RawBuffer + enc_off, &enc_size, Request->HeadersBuffer + hea_off, &hea_size, &Header, (lsqpack_enc_flags)0);
         if (result != LQES_OK) {
+#ifndef _KERNEL_MODE
             printf("lsqpack_enc_encode failed, %d\n", result);
+#endif
             return false;
         }
         enc_off += enc_size;
@@ -871,7 +921,9 @@ MsH3pUniDirStream::EncodeHeaders(
     enum lsqpack_enc_header_flags hflags;
     auto pref_sz = lsqpack_enc_end_header(&H3.Encoder, Request->PrefixBuffer, sizeof(Request->PrefixBuffer), &hflags);
     if (pref_sz < 0) {
+#ifndef _KERNEL_MODE
         printf("lsqpack_enc_end_header failed\n");
+#endif
         return false;
     }
     Request->Buffers[1].Length = (uint32_t)pref_sz;
@@ -880,7 +932,9 @@ MsH3pUniDirStream::EncodeHeaders(
     if (Buffer.Length != 0) {
         DebugIoBuffer(&Buffer, "send", Type);
         if (QUIC_FAILED(Send(&Buffer, 1, QUIC_SEND_FLAG_ALLOW_0_RTT))) {
+#ifndef _KERNEL_MODE
             printf("Encoder send failed\n");
+#endif
         }
     }
 
@@ -918,8 +972,10 @@ MsH3pUniDirStream::SendQPackAcknowledgment(
     DebugIoBuffer(&Buffer, "send", H3StreamTypeEncoder);
     auto Status = Send(&Buffer, 1, QUIC_SEND_FLAG_NONE);
     if (QUIC_FAILED(Status)) {
+#ifndef _KERNEL_MODE
         printf("[QPACK] Failed to send Section Acknowledgment for stream %llu: 0x%x\n", 
             (long long unsigned)StreamId, Status);
+#endif
     }
 }
 
@@ -932,7 +988,9 @@ MsH3pUniDirStream::SendQPackStreamInstructions()
         if (Buffer.Length > 0) {
             auto Status = Send(&Buffer, 1, QUIC_SEND_FLAG_NONE);
             if (QUIC_FAILED(Status)) {
+#ifndef _KERNEL_MODE
                 printf("[QPACK] Failed to send ICI instruction: 0x%x\n", Status);
+#endif
             }
         }
     }
@@ -947,8 +1005,10 @@ MsH3pUniDirStream::SendStreamCancellation(
     if (Buffer.Length > 0) {
         auto Status = Send(&Buffer, 1, QUIC_SEND_FLAG_NONE);
         if (QUIC_FAILED(Status)) {
+#ifndef _KERNEL_MODE
             printf("[QPACK] Failed to send Stream Cancellation for stream %llu: 0x%x\n", 
                 (long long unsigned)StreamId, Status);
+#endif
         }
     }
 }
@@ -973,7 +1033,9 @@ MsH3pUniDirStream::EncoderStreamCallback(
                                            Buffer->Length);
 
                 if (ret != 0) {
+#ifndef _KERNEL_MODE
                     printf("[QPACK] lsqpack_dec_enc_in failed: %d\n", ret);
+#endif
                 }
             }
         }
@@ -1006,7 +1068,9 @@ MsH3pUniDirStream::DecoderStreamCallback(
                                                 Buffer->Length);
 
                 if (ret != 0) {
+#ifndef _KERNEL_MODE
                     printf("[QPACK] lsqpack_enc_decoder_in failed: %d\n", ret);
+#endif
                 }
             }
         }
@@ -1065,12 +1129,16 @@ MsH3pUniDirStream::UnknownStreamCallback(
 // MsH3pBiDirStream
 //
 
+#ifndef _KERNEL_MODE
 struct lsqpack_dec_hset_if
 MsH3pBiDirStream::hset_if = {
     .dhi_unblocked      = s_DecodeUnblocked,
     .dhi_prepare_decode = s_DecodePrepare,
     .dhi_process_header = s_DecodeProcess,
 };
+#else
+struct lsqpack_dec_hset_if MsH3pBiDirStream::hset_if = { s_DecodeUnblocked, s_DecodePrepare, s_DecodeProcess };
+#endif
 
 bool
 MsH3pBiDirStream::Send(
@@ -1084,7 +1152,9 @@ MsH3pBiDirStream::Send(
     )
 {
     if (Headers && HeadersCount != 0) { // TODO - Make sure headers weren't already sent
-        if (!H3.LocalEncoder->EncodeHeaders(this, Headers, HeadersCount)) return false;
+        if (!H3.LocalEncoder->EncodeHeaders(this, Headers, HeadersCount)) {
+            return false;
+        }
         auto HeadersLength = Buffers[1].Length + Buffers[2].Length;
         auto HeaderFlags = Flags;
         if (Data && DataLength != 0) {
@@ -1132,6 +1202,10 @@ MsH3pBiDirStream::MsQuicCallback(
             h3Event.SHUTDOWN_COMPLETE.ConnectionErrorCode = 0;
             h3Event.SHUTDOWN_COMPLETE.ConnectionCloseStatus = Event->START_COMPLETE.Status;
             Callbacks((MSH3_REQUEST*)this, Context, &h3Event);
+        }
+        else {
+            h3Event.Type = MSH3_REQUEST_EVENT_START_COMPLETE;
+		    Callbacks((MSH3_REQUEST*)this, Context, &h3Event);
         }
         break;
     case QUIC_STREAM_EVENT_RECEIVE:
@@ -1260,9 +1334,13 @@ MsH3pBiDirStream::Receive(
                     // LQRHS_NEED is expected - it means we need more header block data
                     // LQRHS_BLOCKED is also expected - it means we need more encoder stream data
                     if (rhs == LQRHS_ERROR) {
+#ifndef _KERNEL_MODE
                         printf("lsqpack_dec_header_in error\n");
+#endif
                     } else if (rhs == LQRHS_BLOCKED) {
+#ifndef _KERNEL_MODE
                         printf("[QPACK Debug] Header block blocked, waiting for encoder stream data\n");
+#endif
                     } else if (rhs == LQRHS_NEED) {
                         //printf("[QPACK Debug] Header block needs more data\n");
                     } else if (H3.DynamicQPackEnabled) { // LQRHS_DONE
@@ -1276,9 +1354,13 @@ MsH3pBiDirStream::Receive(
                     // LQRHS_NEED is expected - it means we need more header block data
                     // LQRHS_BLOCKED is also expected - it means we need more encoder stream data
                     if (rhs == LQRHS_ERROR) {
+#ifndef _KERNEL_MODE
                         printf("lsqpack_dec_header_read error\n");
+#endif
                     } else if (rhs == LQRHS_BLOCKED) {
+#ifndef _KERNEL_MODE
                         printf("[QPACK Debug] Header read blocked, waiting for encoder stream data\n");
+#endif
                     } else if (rhs == LQRHS_NEED) {
                         //printf("[QPACK Debug] Header read needs more data\n");
                     } else if (H3.DynamicQPackEnabled) { // LQRHS_DONE
@@ -1323,7 +1405,9 @@ MsH3pBiDirStream::DecodePrepare(
     )
 {
     if (Space > sizeof(DecodeBuffer)) {
+#ifndef _KERNEL_MODE
         printf("Header too big, %zu\n", Space);
+#endif
         return nullptr;
     }
     if (Header) {
@@ -1341,11 +1425,20 @@ MsH3pBiDirStream::DecodeProcess(
     struct lsxpack_header* Header
     )
 {
+#ifndef _KERNEL_MODE
     const MSH3_HEADER h {
         .Name = Header->buf + Header->name_offset,
         .NameLength = Header->name_len,
         .Value = Header->buf + Header->val_offset,
         .ValueLength = Header->val_len };
+#else
+    const MSH3_HEADER h = {
+        Header->buf + Header->name_offset,
+        Header->name_len,
+        Header->buf + Header->val_offset,
+        Header->val_len
+    };
+#endif
     MSH3_REQUEST_EVENT h3Event = {};
     h3Event.Type = MSH3_REQUEST_EVENT_HEADER_RECEIVED;
     h3Event.HEADER_RECEIVED.Header = &h;

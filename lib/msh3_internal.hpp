@@ -20,12 +20,14 @@
 #include <msquic.hpp>
 #include <lsqpack.h>
 #include <lsxpack_header.h>
+#ifndef _KERNEL_MODE
 #include <stdio.h>
 #include <vector>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
 #include <atomic>
+#endif
 
 #ifdef _WIN32
 #pragma warning(pop)
@@ -39,9 +41,11 @@
 #define MSH3_QPACK_LOG_CONTEXT nullptr  // QPACK logging context, set to stdout for debugging
 
 #ifdef _WIN32
+#ifndef _KERNEL_MODE
 #define CxPlatByteSwapUint16 _byteswap_ushort
 #define CxPlatByteSwapUint32 _byteswap_ulong
 #define CxPlatByteSwapUint64 _byteswap_uint64
+#endif
 #else
 #define CxPlatByteSwapUint16(value) __builtin_bswap16((unsigned short)(value))
 #define CxPlatByteSwapUint32(value) __builtin_bswap32((value))
@@ -313,7 +317,7 @@ struct MsH3pConnection : public MsQuicConnection {
     struct lsqpack_enc Encoder;
     struct lsqpack_dec Decoder;
     uint8_t tsu_buf[LSQPACK_LONGEST_SDTC];
-    size_t tsu_buf_sz;
+    size_t tsu_buf_sz {0};
 
     MsH3pUniDirStream* LocalControl {nullptr};
     MsH3pUniDirStream* LocalEncoder {nullptr};
@@ -326,8 +330,10 @@ struct MsH3pConnection : public MsQuicConnection {
     uint32_t PeerMaxTableSize {H3_RFC_DEFAULT_HEADER_TABLE_SIZE};
     uint64_t PeerQPackBlockedStreams {H3_RFC_DEFAULT_QPACK_BLOCKED_STREAM};
 
+#ifndef _KERNEL_MODE
     std::mutex ShutdownCompleteMutex;
     std::condition_variable ShutdownCompleteEvent;
+#endif
     bool ShutdownComplete {false};
     bool HandshakeSuccess {false};
 
@@ -369,20 +375,24 @@ struct MsH3pConnection : public MsQuicConnection {
         const MSH3_ADDR* ServerAddress
         );
 
+#ifndef _KERNEL_MODE
     void WaitOnShutdownComplete() {
         std::unique_lock Lock{ShutdownCompleteMutex};
         ShutdownCompleteEvent.wait(Lock, [&]{return ShutdownComplete;});
     }
+#endif
 
 private:
 
     MSH3_STATUS InitializeConfig(const MsH3pConfiguration& Configuration);
 
+#ifndef _KERNEL_MODE
     void SetShutdownComplete() {
         std::lock_guard Lock{ShutdownCompleteMutex};
         ShutdownComplete = true;
         ShutdownCompleteEvent.notify_all();
     }
+#endif
 
     friend struct MsH3pUniDirStream;
     friend struct MsH3pBiDirStream;
@@ -415,7 +425,7 @@ struct MsH3pUniDirStream : public MsQuicStream {
     MsH3pConnection& H3;
     H3StreamType Type;
 
-    uint8_t RawBuffer[256];
+    uint8_t RawBuffer[256] {0};
     QUIC_BUFFER Buffer {0, RawBuffer}; // Working space
 
     MsH3pUniDirStream(MsH3pConnection& Connection, H3StreamType Type);
@@ -497,7 +507,7 @@ private:
 
 struct MsH3pAppSend {
     void* AppContext;
-    uint8_t FrameHeaderBuffer[16];
+    uint8_t FrameHeaderBuffer[16] = {0};
     QUIC_BUFFER Buffers[2] = {
         0, FrameHeaderBuffer,
         0, NULL
@@ -518,8 +528,8 @@ struct MsH3pBiDirStream : public MsQuicStream {
 
     MsH3pConnection& H3;
 
-    MSH3_REQUEST_CALLBACK_HANDLER Callbacks;
-    void* Context;
+    MSH3_REQUEST_CALLBACK_HANDLER Callbacks {nullptr};
+    void* Context {nullptr};
 
     uint8_t FrameHeaderBuffer[16];
     uint8_t PrefixBuffer[32];
@@ -561,7 +571,7 @@ struct MsH3pBiDirStream : public MsQuicStream {
         _In_ MsH3pConnection& Connection,
         _In_ HQUIC StreamHandle
         ) : MsQuicStream(StreamHandle, CleanUpManual, s_MsQuicCallback, this),
-            H3(Connection) { }
+            H3(Connection), Callbacks(nullptr), Context(nullptr) { }
 
     void
     CompleteReceive(
