@@ -4,4 +4,5 @@
 	branch = release/2.5
 [submodule "ls-qpack"]
 	path = ls-qpack
-	url = https://github.com/litespeedtech/ls-qpack
+	url = https://github.com/masa-koz/ls-qpack
+	branch = masa-koz/winkernel
