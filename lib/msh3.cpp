@@ -473,7 +473,7 @@ MsH3pConfiguration::MsH3pConfiguration(
     uint32_t SettingsLength
     ) : MsQuicConfiguration(
             Registration,
-            "h3",
+            "h3qx-01",
             MsH3pSettings(Settings, SettingsLength))
 {
     if (Settings) {
@@ -540,7 +540,7 @@ MsH3pConnection::MsH3pConnection(
         const MsQuicRegistration& Registration,
         const MSH3_CONNECTION_CALLBACK_HANDLER Handler,
         void* Context
-    ) : MsQuicConnection(Registration, CleanUpManual, s_MsQuicCallback, this),
+    ) : MsQuicConnection(Registration, static_cast<bool>(true), CleanUpManual, s_MsQuicCallback, this),
         Callbacks(Handler), Context(Context)
 {
     lsqpack_enc_preinit(&Encoder, MSH3_QPACK_LOG_CONTEXT);
@@ -1361,11 +1361,11 @@ MsH3pListener::MsH3pListener(
     const MSH3_ADDR* Address,
     const MSH3_LISTENER_CALLBACK_HANDLER Handler,
     void* Context
-    ) : MsQuicListener(Registration, CleanUpManual, s_MsQuicCallback, this),
+    ) : MsQuicListener(Registration, TRUE, CleanUpManual, s_MsQuicCallback, this),
         Callbacks(Handler), Context(Context)
 {
     if (QUIC_SUCCEEDED(InitStatus)) {
-        InitStatus = Start("h3", (QUIC_ADDR*)Address);
+        InitStatus = Start("h3qx-01", (QUIC_ADDR*)Address);
     }
 }
 
